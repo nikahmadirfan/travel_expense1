@@ -1,0 +1,158 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Travel Expenses</title>
+<style>
+:root{--bg:#f3f5f2;--card:#fff;--ink:#17231e;--muted:#64716a;--line:#dde3dd;--accent:#13634a;--bad:#b42318}
+@media(prefers-color-scheme:dark){:root{--bg:#101512;--card:#1a221d;--ink:#e9efe9;--muted:#98a69d;--line:#303b33;--accent:#32a37d;--bad:#f07167}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 system-ui,sans-serif}
+main{max-width:860px;margin:auto;padding:28px 16px 60px}
+h1{font-size:28px;margin:0 0 20px}h2{font-size:17px;margin:0 0 12px}
+section{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:18px;margin-top:16px}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(190px,100%),1fr));gap:12px}
+label{display:grid;gap:5px;font-size:13px;color:var(--muted);min-width:0}
+input,select,button{font:inherit;color:var(--ink);background:var(--card);border:1px solid var(--line);border-radius:9px;padding:9px 11px;min-width:0}
+button{cursor:pointer}button.primary{background:var(--accent);border-color:var(--accent);color:#fff}
+.row{display:flex;gap:8px;flex-wrap:wrap;margin-top:14px}
+.stat b{display:block;font-size:23px;font-variant-numeric:tabular-nums}.stat span{font-size:13px;color:var(--muted)}
+.bar{height:7px;background:var(--line);border-radius:9px;overflow:hidden;margin:4px 0 12px}.bar i{display:block;height:100%;background:var(--accent)}
+.line{display:flex;justify-content:space-between;gap:12px;font-size:14px}
+.item{display:flex;align-items:center;gap:10px;padding:11px 0;border-top:1px solid var(--line)}
+.item div{flex:1;min-width:0;overflow-wrap:anywhere}.item small{display:block;color:var(--muted)}
+.item button{padding:5px 8px;font-size:13px}
+.muted{color:var(--muted);font-size:14px}.bad{color:var(--bad)}
+[hidden]{display:none!important}
+</style>
+</head>
+<body>
+<main>
+<h1>✈️ Travel Expenses</h1>
+
+<section>
+  <h2>Trip</h2>
+  <div class="grid">
+    <label>Current trip<select id="tripSelect"></select></label>
+    <label>Trip name<input id="tName"></label>
+    <label>Home currency<select id="tCur"></select></label>
+    <label>Budget (optional)<input id="tBudget" type="number" min="0" step="any"></label>
+    <label>Travellers<input id="tPeople" type="number" min="1" step="1"></label>
+  </div>
+  <div class="row"><button id="newTrip">+ New trip</button><button id="delTrip">Delete trip</button></div>
+</section>
+
+<section>
+  <h2>Summary</h2>
+  <div class="grid stat">
+    <div><span>Total spent</span><b id="sTotal"></b></div>
+    <div><span>Per person</span><b id="sPer"></b></div>
+    <div><span id="sLeftLabel">Remaining</span><b id="sLeft"></b></div>
+  </div>
+  <div id="cats" style="margin-top:18px"></div>
+</section>
+
+<section>
+  <h2 id="formTitle">Add expense</h2>
+  <form id="form">
+    <div class="grid">
+      <label>Description<input id="eDesc" required placeholder="Hotel, 2 nights"></label>
+      <label>Category<select id="eCat"></select></label>
+      <label>Date<input id="eDate" type="date" required></label>
+      <label>Amount<input id="eAmt" type="number" min="0.01" step="any" required></label>
+      <label>Paid in<select id="eCur"></select></label>
+      <label id="rateWrap" hidden><span id="rateLabel"></span><input id="eRate" type="number" min="0" step="any"></label>
+    </div>
+    <div class="row"><button class="primary" id="saveBtn">Add expense</button><button type="button" id="cancel" hidden>Cancel</button></div>
+  </form>
+</section>
+
+<section>
+  <h2>Expenses</h2>
+  <div id="list"></div>
+  <div class="row"><button id="csv">Export CSV</button><button id="backup">Backup</button><button id="restore">Restore</button><input id="file" type="file" accept=".json" hidden></div>
+  <p class="muted">Data is saved in this browser only. Use Backup to keep a copy or move it to another device.</p>
+</section>
+</main>
+
+<script>
+const CUR=['GBP','USD','EUR','JPY','AUD','CAD','CHF','CNY','HKD','IDR','INR','KRW','MYR','NZD','SGD','THB','TRY','AED','VND','ZAR'];
+const CATS=['Transport','Accommodation','Food & drink','Activities','Shopping','Other'];
+const KEY='travel-expenses-v1', $=id=>document.getElementById(id);
+const uid=()=>Math.random().toString(36).slice(2)+Date.now().toString(36);
+const fresh=()=>({id:uid(),name:'My trip',cur:'GBP',budget:'',people:1,items:[]});
+const valid=s=>s&&Array.isArray(s.trips)&&s.trips.length&&s.trips.every(t=>t&&t.id&&CUR.includes(t.cur)&&Array.isArray(t.items)&&t.items.every(e=>e&&e.id&&CUR.includes(e.cur)&&+e.amt>0&&+e.rate>0));
+let db, editing=null;
+try{db=JSON.parse(localStorage.getItem(KEY))}catch{}
+if(!valid(db)){const t=fresh();db={active:t.id,trips:[t]}}
+const trip=()=>db.trips.find(t=>t.id===db.active)||db.trips[0];
+function save(){try{localStorage.setItem(KEY,JSON.stringify(db))}catch{alert('Could not save in this browser.')}}
+const money=n=>new Intl.NumberFormat(undefined,{style:'currency',currency:trip().cur}).format(n);
+const el=(tag,text,cls)=>{const e=document.createElement(tag);if(text!=null)e.textContent=text;if(cls)e.className=cls;return e};
+const fill=(s,a)=>s.replaceChildren(...a.map(x=>new Option(x)));
+fill($('tCur'),CUR);fill($('eCur'),CUR);fill($('eCat'),CATS);
+const today=()=>{const d=new Date();d.setMinutes(d.getMinutes()-d.getTimezoneOffset());return d.toISOString().slice(0,10)};
+
+function rateUI(){
+  const same=$('eCur').value===trip().cur;
+  $('rateWrap').hidden=same;$('eRate').required=!same;
+  $('rateLabel').textContent=`Rate: 1 ${$('eCur').value} = ? ${trip().cur}`;
+}
+function resetForm(){
+  editing=null;$('form').reset();$('eDate').value=today();$('eCur').value=trip().cur;
+  $('formTitle').textContent=$('saveBtn').textContent='Add expense';$('cancel').hidden=true;rateUI();
+}
+function render(){
+  const t=trip();db.active=t.id;
+  $('tripSelect').replaceChildren(...db.trips.map(x=>new Option(x.name,x.id,false,x.id===t.id)));
+  $('tName').value=t.name;$('tCur').value=t.cur;$('tBudget').value=t.budget;$('tPeople').value=t.people;
+  const total=t.items.reduce((s,e)=>s+e.amt*e.rate,0);
+  $('sTotal').textContent=money(total);$('sPer').textContent=money(total/(t.people||1));
+  const has=t.budget!==''&&t.budget!=null, left=t.budget-total;
+  $('sLeftLabel').textContent=has&&left<0?'Over budget by':'Remaining';
+  $('sLeft').textContent=has?money(Math.abs(left)):'—';$('sLeft').className=has&&left<0?'bad':'';
+  $('cats').replaceChildren(...CATS.flatMap(c=>{
+    const v=t.items.filter(e=>e.cat===c).reduce((s,e)=>s+e.amt*e.rate,0);if(!v)return[];
+    const l=el('div',null,'line');l.append(el('span',c),el('span',money(v)));
+    const b=el('div',null,'bar'),i=el('i');i.style.width=(v/total*100)+'%';b.append(i);return[l,b]}));
+  const items=[...t.items].sort((a,b)=>b.date.localeCompare(a.date));
+  $('list').replaceChildren(...(items.length?items.map(e=>{
+    const r=el('div',null,'item'),d=el('div');
+    d.append(el('strong',e.desc),el('small',`${e.date} · ${e.cat}`+(e.cur!==t.cur?` · ${e.amt} ${e.cur}`:'')));
+    const ed=el('button','Edit'),x=el('button','✕');x.ariaLabel='Delete expense';
+    ed.onclick=()=>{editing=e.id;$('eDesc').value=e.desc;$('eCat').value=e.cat;$('eDate').value=e.date;$('eAmt').value=e.amt;$('eCur').value=e.cur;$('eRate').value=e.rate;
+      $('formTitle').textContent='Edit expense';$('saveBtn').textContent='Save changes';$('cancel').hidden=false;rateUI();$('form').scrollIntoView({behavior:'smooth'})};
+    x.onclick=()=>{if(confirm(`Delete "${e.desc}"?`)){t.items=t.items.filter(i=>i.id!==e.id);if(editing===e.id)resetForm();save();render()}};
+    r.append(d,el('b',money(e.amt*e.rate)),ed,x);return r}):[el('p','No expenses yet.','muted')]));
+}
+$('form').onsubmit=ev=>{ev.preventDefault();
+  const t=trip(),cur=$('eCur').value,rate=cur===t.cur?1:+$('eRate').value,desc=$('eDesc').value.trim();
+  if(!desc||!(rate>0))return alert('Please enter a description and an exchange rate above 0.');
+  const e={id:editing||uid(),desc,cat:$('eCat').value,date:$('eDate').value,amt:+$('eAmt').value,cur,rate};
+  t.items=t.items.filter(i=>i.id!==e.id).concat(e);save();resetForm();render()};
+$('cancel').onclick=resetForm;$('eCur').onchange=()=>{$('eRate').value='';rateUI()};
+$('tripSelect').onchange=e=>{db.active=e.target.value;save();resetForm();render()};
+$('tName').onchange=e=>{trip().name=e.target.value.trim()||'My trip';save();render()};
+$('tBudget').onchange=e=>{trip().budget=e.target.value===''?'':Math.max(0,+e.target.value);save();render()};
+$('tPeople').onchange=e=>{trip().people=Math.max(1,Math.floor(+e.target.value)||1);save();render()};
+$('tCur').onchange=e=>{const t=trip();
+  if(t.items.length){alert('This trip already has expenses in '+t.cur+'. Create a new trip to use another home currency.');return render()}
+  t.cur=e.target.value;save();resetForm();render()};
+$('newTrip').onclick=()=>{const t=fresh();t.name='Trip '+(db.trips.length+1);db.trips.push(t);db.active=t.id;save();resetForm();render()};
+$('delTrip').onclick=()=>{if(!confirm(`Delete "${trip().name}" and all its expenses?`))return;
+  db.trips=db.trips.filter(t=>t.id!==trip().id);if(!db.trips.length)db.trips.push(fresh());db.active=db.trips[0].id;save();resetForm();render()};
+function download(name,text,type){const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([text],{type}));a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000)}
+$('csv').onclick=()=>{const t=trip(),q=v=>{let s=String(v);if(/^[=+\-@\t\r]/.test(s))s="'"+s;return '"'+s.replace(/"/g,'""')+'"'};
+  const rows=[['Date','Description','Category','Amount','Currency','Rate','Total ('+t.cur+')'],...t.items.map(e=>[e.date,e.desc,e.cat,e.amt,e.cur,e.rate,(e.amt*e.rate).toFixed(2)])];
+  download('expenses.csv','\ufeff'+rows.map(r=>r.map(q).join(',')).join('\r\n'),'text/csv')};
+$('backup').onclick=()=>download('travel-expenses-backup.json',JSON.stringify(db,null,2),'application/json');
+$('restore').onclick=()=>$('file').click();
+$('file').onchange=async e=>{const f=e.target.files[0];e.target.value='';if(!f)return;
+  try{const d=JSON.parse(await f.text());if(!valid(d))throw 0;
+    if(!confirm('This replaces all trips currently saved here. Continue?'))return;
+    db=d;save();resetForm();render()}catch{alert('That is not a valid backup file.')}};
+resetForm();render();
+</script>
+</body>
+</html>
